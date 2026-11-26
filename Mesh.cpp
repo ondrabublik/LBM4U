@@ -177,7 +177,7 @@ Mesh::~Mesh() {
 }
 
 bool Mesh::isFreeSurface() const {
-	return problemID == 1 || problemID == 2 || problemID == 21 || problemID == 22 || problemID == 3 || problemID == 33 || problemID == 4 || problemID == 42;
+	return problemID == 1 || problemID == 2 || problemID == 21 || problemID == 22 || problemID == 3 || problemID == 33 || problemID == 4 || problemID == 42 || problemID == 43;
 }
 
 void Mesh::initIndexes() {
@@ -541,6 +541,7 @@ void Mesh::advanceLevel(int level, int iterLevel) {
 	case 33:
 	case 4:
 	case 42:
+	case 43:
 		advanceFreeSurfaceLevel(level, iterLevel);
 		break;
 	}
@@ -578,9 +579,11 @@ void Mesh::eulerLevelStep(int level, int iterLevel) {
 			// the coarser populations stream through the ghost layer during the two fine steps without collision
 			forGhosts(level, GHOST_FROM_COARSER, [this](GhostBlock& g) {
 				LBM* b = (LBM*)blocks[g.slot];
+				size_t n = (size_t)b->nComp * b->nDir;
 				for (int ind : g.near2) {
-					for (int p = 0; p < nf; p++) {
-						b->gc[nf * ind + p] = b->g[nf * ind + p];
+					size_t q0 = b->popIndex(ind, 0, 0);
+					for (size_t q = q0; q < q0 + n; q++) {
+						b->gc[q] = b->g[q];
 					}
 				}
 			});
@@ -620,14 +623,16 @@ void Mesh::scalarLost(int level) {
 			if (!liquidCell(b, ind)) {
 				continue;
 			}
-			for (int p = 1; p < nf; p++) {
+			for (int p = 1; p < e->nDir; p++) {
 				int bl = b->nbBlock(ind, p);
 				int loc = b->nbLocal(ind, p);
 				if (bl >= 0 && blocks[bl]->ghost == GHOST_FROM_FINER && liquidCell(blocks[bl], loc)) {
-					e->exchangeCorr[ind] += e->gc[nf * ind + p];
+					for (int k = 0; k < e->nComp; k++) { // components: the orientations of problemID 43
+						e->exchangeCorr[(size_t)e->nComp * ind + k] += e->gc[e->popIndex(ind, k, p)];
+					}
 					if (ns) { // the population leaves with the orientation of the cell
 						for (int k = 0; k < 6; k++) {
-							ns->exchangeOrient[6 * ind + k] += e->gc[nf * ind + p] * ns->orient[6 * ind + k];
+							ns->exchangeOrient[6 * ind + k] += e->gc[e->popIndex(ind, 0, p)] * ns->orient[6 * ind + k];
 						}
 					}
 				}
@@ -649,7 +654,7 @@ void Mesh::scalarCoalesce(int level) {
 			if (!liquidCell(b, ind)) {
 				continue;
 			}
-			for (int dir = 1; dir < nf; dir++) {
+			for (int dir = 1; dir < b->nDir; dir++) {
 				int bl = b->nbBlock(ind, dir);
 				int loc = b->nbLocal(ind, dir);
 				if (bl < 0 || blocks[bl]->ghost != GHOST_NONE || !liquidCell(blocks[bl], loc)) {
@@ -658,29 +663,41 @@ void Mesh::scalarCoalesce(int level) {
 				LBM* dest = (LBM*)blocks[bl];
 				int gi, gj, gk;
 				dest->globalCoords(loc, gi, gj, gk);
-				double sum = 0;
+				LBM* fine[8];
+				int fineLoc[8];
 				int count = 0;
 				for (int o = 0; o < 8; o++) {
 					int fl;
 					Block* fb = cellAtLevel(level + 1, 2 * gi + (o & 1), 2 * gj + ((o >> 1) & 1), 2 * gk + (o >> 2), fl);
 					if (fb && liquidCell(fb, fl)) {
-						sum += ((LBM*)fb)->g[nf * fl + dir];
+						fine[count] = (LBM*)fb;
+						fineLoc[count] = fl;
 						count++;
 					}
 				}
 				if (count == 0) {
 					continue;
 				}
-				b->gc[nf * ind + dir] = sum;
-				double* mc = &dest->exchangeCorr[loc];
+				double sum = 0; // of the component 0 (the spheroids of problemID 42 have one component)
+				for (int k = 0; k < b->nComp; k++) {
+					double sk = 0;
+					for (int o = 0; o < count; o++) {
+						sk += fine[o]->g[fine[o]->popIndex(fineLoc[o], k, dir)];
+					}
+					if (k == 0) {
+						sum = sk;
+					}
+					b->gc[b->popIndex(ind, k, dir)] = sk;
+					double* mc = &dest->exchangeCorr[(size_t)dest->nComp * loc + k];
 #pragma omp atomic
-				*mc -= sum; // received by the coarser level
+					*mc -= sk; // received by the coarser level
+				}
 				if (spheroids) {
 					// with scalarLost (+ out A_dest) this cancels the transport of the link in the propagation of dest:
 					// - (in - out) A_upwind, in = sum, out = the population of dest towards the ghost
 					const double* Ag = &((NSL*)b)->orient[6 * ind];
 					const double* Ad = &((NSL*)dest)->orient[6 * loc];
-					double m = max(sum - dest->gc[nf * loc + opp[dir]], 0.0);
+					double m = max(sum - dest->gc[dest->popIndex(loc, 0, opp[dir])], 0.0);
 					double* mq = &((NSL*)dest)->exchangeOrient[6 * loc];
 					for (int k = 0; k < 6; k++) {
 						double dq = sum * Ad[k] + m * (Ag[k] - Ad[k]);
@@ -705,29 +722,41 @@ void Mesh::scalarAccount(int level) {
 			if (!liquidCell(b, ind)) {
 				continue;
 			}
-			double d = 0;
+			const int nc = b->nComp;
+			double d1 = 0;
+			vector<double> dVec;
+			double* d = &d1;
+			if (nc > 1) {
+				dVec.assign(nc, 0.0);
+				d = dVec.data();
+			}
 			// spheroids: the net flux of the link carries the orientation of its upwind cell (the old one, see NSL::orientNew)
 			double dq[6] = { 0, 0, 0, 0, 0, 0 };
-			for (int i = 1; i < nf; i++) {
+			for (int i = 1; i < b->nDir; i++) {
 				int bl = b->nbBlock(ind, i);
 				int loc = b->nbLocal(ind, i);
 				if (bl < 0 || blocks[bl]->ghost != GHOST_NONE || !liquidCell(blocks[bl], loc)) {
 					continue;
 				}
-				d -= b->gc[nf * ind + i];      // received by the computed cell
-				d += b->g[nf * ind + opp[i]];  // sent by the computed cell
+				for (int k = 0; k < nc; k++) {
+					d[k] -= b->gc[b->popIndex(ind, k, i)];      // received by the computed cell
+					d[k] += b->g[b->popIndex(ind, k, opp[i])];  // sent by the computed cell
+				}
 				if (spheroids) {
-					double in = b->gc[nf * ind + i] - b->g[nf * ind + opp[i]]; // net flux into the computed cell
+					double in = b->gc[b->popIndex(ind, 0, i)] - b->g[b->popIndex(ind, 0, opp[i])]; // net flux into the computed cell
 					const double* A = in > 0 ? &((NSL*)b)->orient[6 * ind] : &((NSL*)blocks[bl])->orient[6 * loc];
 					for (int k = 0; k < 6; k++) {
 						dq[k] -= in * A[k];
 					}
 				}
 			}
-			if (d != 0) {
-				double* mc = &((LBM*)blocks[g.srcBlock[ind]])->exchangeCorr[g.srcLocal[ind]];
+			LBM* src = (LBM*)blocks[g.srcBlock[ind]];
+			for (int k = 0; k < nc; k++) {
+				if (d[k] != 0) {
+					double* mc = &src->exchangeCorr[(size_t)nc * g.srcLocal[ind] + k];
 #pragma omp atomic
-				*mc += d;
+					*mc += d[k];
+				}
 			}
 			if (spheroids) {
 				double* mq = &((NSL*)blocks[g.srcBlock[ind]])->exchangeOrient[6 * g.srcLocal[ind]];
@@ -900,6 +929,7 @@ void Mesh::timeStep(int iter) {
 		break;
 	case 4: // free surface LBM with euler particles - solve transport eq. using LBM
 	case 42: // the same for non-spherical particles
+	case 43: // orientation resolved fibres
 		evalBlocks(iter, 402);
 		evalBlocks(iter, 2);  // mass exchange, find filled/emptied cells
 		evalBlocks(iter, 3);
@@ -1048,6 +1078,8 @@ Block* Mesh::createBlock(int indBlock, int level, bool isFirst, const ParamMap& 
 		return new BlockFreeSurfaceEulerParticlesLBM(isFirst, blocks, nBlock, nBlockMax, blockMap, nBi, nBj, nBk, indBlock, level, indAll, indIn, indBound, collisionModel, viscosityModel, nf, ex, ey, ez, w, opp, ni, nj, nk, par);
 	case 42:
 		return new BlockFreeSurfaceEulerNoSphereParticlesLBM(isFirst, blocks, nBlock, nBlockMax, blockMap, nBi, nBj, nBk, indBlock, level, indAll, indIn, indBound, collisionModel, viscosityModel, nf, ex, ey, ez, w, opp, ni, nj, nk, par);
+	case 43:
+		return new BlockFreeSurfaceEulerFiberODFLBM(isFirst, blocks, nBlock, nBlockMax, blockMap, nBi, nBj, nBk, indBlock, level, indAll, indIn, indBound, collisionModel, viscosityModel, nf, ex, ey, ez, w, opp, ni, nj, nk, par);
 	default:
 		throw invalid_argument("unknown problemID " + to_string(problemID));
 	}
@@ -1093,7 +1125,7 @@ int Mesh::loadStructure(string geomPath) {
 			throw invalid_argument("grid refinement requires even block dimensions ni, nj, nk");
 		}
 		if (problemID != 0 && problemID != 1 && problemID != 2 && problemID != 22 && !isEulerFVM() && !isEulerLBM()) {
-			throw invalid_argument("grid refinement is available for problemID 0, 1, 2, 22, 3, 33, 4 and 42 only");
+			throw invalid_argument("grid refinement is available for problemID 0, 1, 2, 22, 3, 33, 4, 42 and 43 only");
 		}
 	}
 	if (nk == 1 && nBk == 1) {
@@ -1987,12 +2019,13 @@ void Mesh::writeResultsToVTK(int iter) {
 		});
 	}
 
-	if (problemID == 33 || problemID == 42) {
+	if (problemID == 33 || problemID == 42 || problemID == 43) {
 		// orientation tensor of the spheroids (SpheroidOrientation of the block)
-		bool fvm = problemID == 33;
-		auto orientOf = [fvm](Block* b, int ind) -> const double* {
-			SpheroidOrientation* o = fvm ? (SpheroidOrientation*)(BlockFreeSurfaceEulerNoSphereParticlesFVM*)b
-				: (SpheroidOrientation*)(BlockFreeSurfaceEulerNoSphereParticlesLBM*)b;
+		int pid = problemID;
+		auto orientOf = [pid](Block* b, int ind) -> const double* {
+			SpheroidOrientation* o = pid == 33 ? (SpheroidOrientation*)(BlockFreeSurfaceEulerNoSphereParticlesFVM*)b
+				: pid == 42 ? (SpheroidOrientation*)(BlockFreeSurfaceEulerNoSphereParticlesLBM*)b
+				: (SpheroidOrientation*)(BlockFreeSurfaceEulerFiberODFLBM*)b;
 			return &o->orient[6 * ind];
 		};
 		vector<float> t;

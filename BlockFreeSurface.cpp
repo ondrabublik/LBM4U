@@ -166,6 +166,16 @@ void BlockFreeSurface::collideCell(int ind, const double* acc, double epsF, doub
 	for (int p = 0; p < nf; p++) {
 		fneq[p] = fp[p] - feq[p];
 	}
+	double sig[6];
+	if (extraStressHook && extraStress(ind, fneq, tauLoc, sig)) {
+		// equilibrium shifted by -9/2 w Q : sigma (the shift of feq and feqNew is the same, the forcing is unchanged)
+		double tr = (sig[0] + sig[1] + sig[2]) / 3;
+		for (int p = 0; p < nf; p++) {
+			double x = ex[p], y = ey[p], z = ez[p];
+			double q = x * x * sig[0] + y * y * sig[1] + z * z * sig[2] + 2 * (x * y * sig[3] + x * z * sig[4] + y * z * sig[5]) - tr;
+			fneq[p] += 4.5 * w[p] * q;
+		}
+	}
 	coll.relax(fneq, tauLoc, delta);
 	pop_t* fcp = &fc[nf * ind];
 	for (int p = 0; p < nf; p++) {

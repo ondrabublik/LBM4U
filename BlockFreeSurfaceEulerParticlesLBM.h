@@ -46,6 +46,11 @@ public:
 	int* positiveDirs;
 	double theta;
 	double* user_def;
+	// layout of the populations gc, g: nComp transported components (1, the orientations of problemID 43) with nDir
+	// directions each (nf, 7 for problemID 43: the directions 0..6 of the fluid lattice); exchangeCorr and released
+	// hold nComp values per cell
+	int nComp = 1, nDir = 0;
+	size_t popIndex(int ind, int comp, int p) const { return ((size_t)ind * nComp + comp) * nDir + p; }
 
 	BlockFreeSurfaceEulerParticlesLBM(bool isFirst, Block** blocks, int nBlock, int nBlockMax, int* blockMap, int nBi, int nBj, int nBk, int indBlock, int level, int* indAll, int* indIn, int* indBound, int collisionModel, int viscosityModel, int nf, int* ex, int* ey, int* ez, double* w, int* opp, int ni, int nj, int nk, const ParamMap& par);
 
@@ -54,10 +59,10 @@ public:
 	void collision();
 	void cellForce(int ind, double* acc, double& epsF);
 	void equilibriumScalar(double* geq, double c, double Up, double Vp, double Wp);
-	void computeInitDistributionScalar();
+	virtual void computeInitDistributionScalar();
 	virtual void readInitConcentration(int id, string simulPath);
-	void calculConcentration();
-	void collisionScalar();
+	virtual void calculConcentration();
+	virtual void collisionScalar();
 	void propagationScalar();
 	virtual void propagateScalarCell(int ind);
 	// streaming of the listed cells only (ghost layers of a refined mesh)
@@ -82,7 +87,7 @@ public:
 	void interpolateFluidVelocity();
 	void normalizeForce();
 	void smoothForce();
-	void setTau();
+	virtual void setTau();
 	double computeTau(double cFor, double cMid, double cBack);
 	double limitFraction(double x);
 

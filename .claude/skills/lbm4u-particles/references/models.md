@@ -19,6 +19,7 @@ Files: `LagrangeParticles.cpp`, `BlockFreeSurfaceLagrangeParticles.cpp` (problem
 7. Non-spherical particles (problemID 22)
 8. Eulerian spheroids (problemID 33)
 9. Eulerian spheroids with LBM (problemID 42)
+10. Orientation resolved fibres (problemID 43)
 
 ## 1. Drag and the equation of motion
 
@@ -186,3 +187,28 @@ so Σ_x S A is conserved like Σ g, A stays a convex combination, a uniform A is
 particles (plus the upwind error). Using the gross populations instead (each population carrying A of its source)
 would mix A with the neighbours every step (diffusivity ~1/(6θ), 100 × the particle diffusivity). Refinement: the
 net fluxes of the exchange balance (exchangeCorr) carry A of their upwind cell (exchangeOrient). Then Folgar-Tucker.
+
+## 10. Orientation resolved fibres (problemID 43)
+
+`BlockFreeSurfaceEulerFiberODFLBM`, `OrientationGrid`; summary in `docs/math/matematicky_popis.pdf` section 7.6.
+Unknowns per cell: N_k, the number of fibres with the orientation in the Voronoi cell S_k ∪ −S_k of a geodesic grid
+(icosahedron subdivided s times, M = 5·4^s + 1 representatives of the antipodal pairs). Smoluchowski equation
+
+```
+dn/dt + div_x (v(p) n) + div_p (p' n) = div_x (D_t grad_x n) + D_r Lap_p n,   p' = W p + λ (D p − (p.D.p) p),  D_r = C_I γ̇
+```
+
+Space, every orientation: D3Q7 ADE-LBM, `g^eq_ik = w_i N_k (1 + e_i·v_k / cs²)`, w0 = 1/4, w = 1/8, cs² = 1/4, TRT
+(`D_t = cs² (τ⁻ − ½)`, τ⁺ from Λ = (τ⁺ − ½)(τ⁻ − ½)), bounce-back at walls and gas. Inertialess fibres:
+`v_k = u + M(p_k) (m − ρV) g`, `M(p) = (I/KT⊥ + (1/KT∥ − 1/KT⊥) p p) / μ`; force on the liquid `c (m − ρV) g`.
+
+Orientation, after the streaming (Lie splitting): `dN_k/dt = −2 Σ_e (F^a_e + F^d_e)` over the Voronoi edges,
+`F^a_e = 2 sin(ℓ_e/2) a_e n̂_e`, `a_e = ν_e·(W + λD)·q_e = Σ L_ab β^e_ab` (exact arc integral, the radial Jeffery term does
+not cross the edge), `F^d_e = −D_r ℓ_e (n̂_l − n̂_k)/d_e`, n̂ = N/(2|S|); edge value upwind or MUSCL (least-squares
+gradient, Barth–Jespersen); SSP-RK2 with sub-steps (CFL ≤ 0.5). The change of N_k goes to the populations with w_i.
+
+Moments: `A = Σ N_k p p / c`, `A4 = Σ N_k pppp / c` (exact). Stress (dilute slender bodies):
+`σ_f = 2 μ φ N_p (A4:D − (A:D) I/3)`, added to the fluid equilibrium as `f^eq_i −= 9/2 w_i Q_i:σ_f` (momentum flux
+`Π^eq − σ_f`, total stress `2μD + σ_f`). D from the non-equilibrium moment: explicit `D_0 = −Π^neq_0 / (2ρ cs² τ)`;
+implicit `(I + α 𝒜) D = D_0`, α = φ N_p (τ − ½)/τ, 𝒜(D) = A4:D − (A:D) I/3 (positive semidefinite, regular).
+Refinement: the exchange balance of problemID 4 for every orientation (`nComp = M` components of `exchangeCorr`).

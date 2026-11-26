@@ -1,6 +1,6 @@
 ---
 name: lbm4u-particles
-description: Explain, choose, set up and evaluate particle-laden free-surface flows in the cLBMnet / LBM4U solver - Lagrangian point particles (spheres problemID 2, rotating ellipsoids / non-spherical particles problemID 22), Eulerian concentration by finite volumes (problemID 3, FVM; spheroids with an orientation tensor problemID 33) and by LBM populations (problemID 4; spheroids problemID 42) - settling, suspensions, particle clouds, orientation and Jeffery rotation, two-way coupling, octree refinement, particles.txt and concentration files. Use it whenever the user asks about particles, sediment, fillers, flakes, short fibres, concentration or volume fraction in a simulation of this repository, compares the Lagrange and Euler approaches or wants the particle methods described - also in Czech ("částice", "partikly", "nekulové částice", "elipsoidy", "usazování", "sedimentace", "koncentrace", "popis metod"). Use with lbm4u-free-surface (case files, units, running) and, for non-Newtonian carriers, lbm4u-non-newtonian.
+description: Explain, choose, set up and evaluate particle-laden free-surface flows in the cLBMnet / LBM4U solver - Lagrangian point particles (spheres problemID 2, rotating ellipsoids / non-spherical particles problemID 22), Eulerian concentration by finite volumes (problemID 3, FVM; spheroids with an orientation tensor problemID 33) and by LBM populations (problemID 4; spheroids problemID 42; orientation resolved fibres with fibre stress problemID 43) - settling, suspensions, particle clouds, orientation and Jeffery rotation, two-way coupling, octree refinement, particles.txt and concentration files. Use it whenever the user asks about particles, sediment, fillers, flakes, short fibres, concentration or volume fraction in a simulation of this repository, compares the Lagrange and Euler approaches or wants the particle methods described - also in Czech ("částice", "partikly", "nekulové částice", "elipsoidy", "usazování", "sedimentace", "koncentrace", "popis metod"). Use with lbm4u-free-surface (case files, units, running) and, for non-Newtonian carriers, lbm4u-non-newtonian.
 ---
 
 # Particles in free-surface flow (cLBMnet / LBM4U)
@@ -21,6 +21,7 @@ parameters, input files, checks and limits:
 | 33 | Euler FVM, spheroids with orientation tensor | **lbm4u-euler-fvm-spheroids** |
 | 4 | Euler LBM, spheres | **lbm4u-euler-lbm** |
 | 42 | Euler LBM, spheroids with orientation tensor | **lbm4u-euler-lbm-spheroids** |
+| 43 | Euler LBM, fibres with resolved orientation distribution (no closure, fibre stress) | **lbm4u-euler-fibres-odf** |
 
 ## Which model
 
@@ -87,6 +88,15 @@ to track, or when the orientation field (alignment by the flow, flow-induced ani
   The fluid fraction 1 - cV of the LBM model makes the liquid velocity vary through a cloud and the spheroids turn
   slightly in that gradient (absent in 33).
 
+## Orientation resolved fibres (`problemID 43`)
+
+Instead of A, every cell holds the number of fibres in each of M orientations of a geodesic grid (M = 81 by default),
+each transported by its own D3Q7 LBM and settling with its own mobility; Jeffery rotation and rotary diffusion move
+fibres between the orientations by finite volumes. A, A4 and the fibre stress follow exactly, without a closure
+(the hybrid closure of 33/42 overpredicts the shear alignment of r = 10, C_I = 0.01 fibres: A11 0.88 vs 0.71).
+Optional fibre stress in the liquid (`fiberStress` 2 implicit). Costs ≈ 5-20× the liquid and ≈ 11 kB per cell, 3D
+lattices only. Details: **lbm4u-euler-fibres-odf**.
+
 ## Physics common to all models
 
 * Drag: Schiller-Naumann `Cd = 24/Re (1 + 0.15 Re^0.687)`, `Re = d |u − v| / ν`, velocity updated implicitly
@@ -139,7 +149,8 @@ repulsion (Lagrange) is not evaluated across the level interface - keep dense pa
 * Euler: one particle size per run; concentration is per cell also in interface cells (not scaled by fill level).
   FVM has no packing limit. LBM: `particleInterForces` is read but not used; buoyancy counted twice at large
   volume fractions.
-* Fibres (`problemID 21`) are a separate, unreviewed model without refinement support.
+* Fibres (`problemID 21`) are a separate, unreviewed Lagrangian model without refinement support; for fibre
+  orientation fields use 42 or 43.
 
-Unit tests: `lbm_tests.exe lagrange`, `lbm_tests.exe euler` (includes `euler_nosphere` and `euler_nosphere_lbm`), `lbm_tests.exe nosphere`, `lbm_tests.exe refinement_` (settling velocity,
+Unit tests: `lbm_tests.exe lagrange`, `lbm_tests.exe euler` (includes `euler_nosphere` and `euler_nosphere_lbm`), `lbm_tests.exe fiber_odf`, `lbm_tests.exe nosphere`, `lbm_tests.exe refinement_` (settling velocity,
 momentum, conservation, wall contact) - `tests/test_particles.cpp` is also the best source of small example setups.

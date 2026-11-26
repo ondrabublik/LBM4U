@@ -117,6 +117,12 @@ public:
 	virtual double localTau(int ind);
 	// collision with the exact difference method forcing
 	void collideCell(int ind, const double* acc, double epsF, double tauLoc);
+	// additional (particle) stress sigma of the cell (xx, yy, zz, xy, xz, yz, lattice units) from the non-equilibrium
+	// part fneq = f - feq: collideCell shifts the equilibrium by -9/2 w_i Q_i : sigma, Q_i = e_i e_i - I/3, so the
+	// momentum flux of the equilibrium becomes Pi_eq - sigma and the total stress 2 rho nu D + sigma. Called only
+	// when extraStressHook is set (problemID 43), false = no stress in the cell.
+	bool extraStressHook = false;
+	virtual bool extraStress(int ind, const double* fneq, double tau, double sigma[6]) { return false; }
 
 	// runs fn(block, local index, weight) for the cells of the 3 x 3 x 3 neighbourhood of the cell that are not walls.
 	// The weights (1/4, 1/2, 1/4)^3 are the 4-point cosine delta function sampled at the cell centres (their sum is one).

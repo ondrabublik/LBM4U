@@ -23,7 +23,9 @@ set(CORE_SOURCES
 	BlockFreeSurfaceEulerNoSphereParticlesFVM.cpp
 	BlockFreeSurfaceEulerParticlesLBM.cpp
 	BlockFreeSurfaceEulerNoSphereParticlesLBM.cpp
+	BlockFreeSurfaceEulerFiberODFLBM.cpp
 	SpheroidOrientation.cpp
+	OrientationGrid.cpp
 	LagrangeParticles.cpp
 	LagrangeNoSphereParticles.cpp
 	LagrangeFibers.cpp
@@ -66,7 +68,9 @@ if(LBM_BUILD_TESTS)
 		tests/test_particles.cpp
 		tests/test_nosphere.cpp
 		tests/test_euler_nosphere.cpp
-		tests/test_euler_nosphere_lbm.cpp)
+		tests/test_euler_nosphere_lbm.cpp
+		tests/test_fiber_odf.cpp
+		tests/test_fiber_odf_mesh.cpp)
 	target_link_libraries(lbm_tests PRIVATE lbmcore ${LBM_STATIC_LINK})
 	add_test(NAME lbm_tests COMMAND lbm_tests WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 
